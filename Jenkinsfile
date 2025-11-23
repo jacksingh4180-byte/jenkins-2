@@ -2,18 +2,24 @@ pipeline {
     agent any
 
     tools {
-        maven 'maven'   // Name from Global Tool Config
+        maven 'maven'
     }
 
     environment {
-        SNYK_TOKEN = credentials('snyk-token')   // Secret text credential
+        SNYK_TOKEN = credentials('snyk-token')
     }
 
     stages {
 
+        stage('Checkout') {
+            steps {
+                // Multibranch pipeline automatically checks out the right branch/PR
+                checkout scm
+            }
+        }
+
         stage('Build') {
             steps {
-                sh 'mvn -version'
                 sh 'mvn clean package -DskipTests'
             }
         }
@@ -40,13 +46,11 @@ pipeline {
             }
         }
 
-        stage('Snyk SCA Scan & Quality Gate') {
+        stage('Snyk Scan & Quality Gate') {
             steps {
                 script {
-                    // Run Snyk scan and save JSON report
                     sh 'snyk test --file=pom.xml --json > snyk-sca-report.json || true'
 
-                    // Parse JSON to enforce Quality Gate
                     def failBuild = false
                     if (fileExists('snyk-sca-report.json')) {
                         def report = readJSON file: 'snyk-sca-report.json'
@@ -55,12 +59,9 @@ pipeline {
                                 failBuild = true
                             }
                         }
-                        echo "Vulnerabilities detected: Critical/High/Medium = ${failBuild ? 'Yes' : 'No'}"
-                    } else {
-                        echo "No Snyk report found."
+                        echo "Critical/High/Medium vulnerabilities: ${failBuild ? 'Found' : 'None'}"
                     }
 
-                    // Use catchError to fail build but continue pipeline
                     catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
                         if (failBuild) {
                             error "Quality Gate Failed: Found Critical/High/Medium vulnerabilities"
@@ -70,9 +71,8 @@ pipeline {
             }
         }
 
-        stage('Upload Snyk Results to Dashboard') {
+        stage('Upload Snyk Results') {
             steps {
-                // Always run even if previous stage failed
                 sh 'snyk monitor --file=pom.xml || true'
             }
         }
@@ -86,7 +86,7 @@ pipeline {
 
     post {
         always {
-            echo "Pipeline finished. Check archived reports for details."
+            echo "Pipeline completed. Check reports for details."
         }
     }
 }
