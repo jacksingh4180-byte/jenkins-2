@@ -40,24 +40,31 @@ pipeline {
             }
         }
 
-        stage('Snyk SCA Scan') {
+        stage('Snyk SCA Scan & Quality Gate') {
             steps {
                 script {
                     // Run Snyk scan and save JSON report
                     sh 'snyk test --file=pom.xml --json > snyk-sca-report.json || true'
 
-                    // Parse JSON and check severity counts
-                    def report = readJSON file: 'snyk-sca-report.json'
+                    // Parse JSON to enforce Quality Gate
                     def failBuild = false
-
-                    report.vulnerabilities.each { vuln ->
-                        if (['critical', 'high', 'medium'].contains(vuln.severity.toLowerCase())) {
-                            failBuild = true
+                    if (fileExists('snyk-sca-report.json')) {
+                        def report = readJSON file: 'snyk-sca-report.json'
+                        report.vulnerabilities.each { vuln ->
+                            if (['critical','high','medium'].contains(vuln.severity.toLowerCase())) {
+                                failBuild = true
+                            }
                         }
+                        echo "Vulnerabilities detected: Critical/High/Medium = ${failBuild ? 'Yes' : 'No'}"
+                    } else {
+                        echo "No Snyk report found."
                     }
 
-                    if (failBuild) {
-                        error "Build failed due to vulnerabilities with severity Critical, High, or Medium"
+                    // Use catchError to fail build but continue pipeline
+                    catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+                        if (failBuild) {
+                            error "Quality Gate Failed: Found Critical/High/Medium vulnerabilities"
+                        }
                     }
                 }
             }
@@ -65,6 +72,7 @@ pipeline {
 
         stage('Upload Snyk Results to Dashboard') {
             steps {
+                // Always run even if previous stage failed
                 sh 'snyk monitor --file=pom.xml || true'
             }
         }
@@ -73,6 +81,12 @@ pipeline {
             steps {
                 archiveArtifacts artifacts: 'snyk-sca-report.json', onlyIfSuccessful: false
             }
+        }
+    }
+
+    post {
+        always {
+            echo "Pipeline finished. Check archived reports for details."
         }
     }
 }
