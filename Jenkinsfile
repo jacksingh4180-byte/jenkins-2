@@ -42,20 +42,30 @@ pipeline {
 
         stage('Snyk SCA Scan') {
             steps {
-                sh '''
-                    snyk test --file=pom.xml \
-                        --severity-threshold=medium \
-                        --json > snyk-sca-report.json \
-                        || true
-                '''
+                script {
+                    // Run Snyk scan and save JSON report
+                    sh 'snyk test --file=pom.xml --json > snyk-sca-report.json || true'
+
+                    // Parse JSON and check severity counts
+                    def report = readJSON file: 'snyk-sca-report.json'
+                    def failBuild = false
+
+                    report.vulnerabilities.each { vuln ->
+                        if (['critical', 'high', 'medium'].contains(vuln.severity.toLowerCase())) {
+                            failBuild = true
+                        }
+                    }
+
+                    if (failBuild) {
+                        error "Build failed due to vulnerabilities with severity Critical, High, or Medium"
+                    }
+                }
             }
         }
 
         stage('Upload Snyk Results to Dashboard') {
             steps {
-                sh '''
-                    snyk monitor --file=pom.xml || true
-                '''
+                sh 'snyk monitor --file=pom.xml || true'
             }
         }
 
